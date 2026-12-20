@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">SystemUITools</string>
+    <string name="app_name">Screen Image Picker</string>
     <string name="select_images">选择图片</string>
     <string name="close">关闭</string>
     <string name="no_images_found">未发现任何图片</string>
