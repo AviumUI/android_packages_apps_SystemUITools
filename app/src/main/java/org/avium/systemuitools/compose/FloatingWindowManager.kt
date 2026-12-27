@@ -116,7 +116,7 @@ class FloatingWindowManager(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = 50
+            y = 0
         }
 
         try {
@@ -127,7 +127,8 @@ class FloatingWindowManager(
             lifeCycleOwner.handleLifecycleEvent(Lifecycle.Event.ON_START)
 
             composeView.setContent {
-                FloatingPickerUI(
+                SystemUIToolsTheme {
+                    FloatingPickerUI(
                     images = _images,
                     selectedImages = _selectedImages,
                     isLoading = _isLoading,
@@ -151,6 +152,7 @@ class FloatingWindowManager(
                         shareImages(_selectedImages.value)
                     }
                 )
+                }
             }
         } catch (e: Exception) {
             Log.e("FloatingWindowManager", "Failed to add floating window", e)
