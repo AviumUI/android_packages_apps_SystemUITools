@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 The AviumUI Project
+ * Copyright (C) 2025-2026 The AviumUI Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -16,30 +16,36 @@
 
 package org.avium.systemuitools.compose
 
-import android.content.Context
 import android.graphics.Bitmap
-import org.avium.systemuitools.R
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -48,40 +54,90 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Deselect
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.ImageNotSupported
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.Insets
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
+import org.avium.systemuitools.R
 
-@OptIn(ExperimentalAnimationApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun AviumPickerExpressiveTheme(
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    dynamicColor: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    val context = LocalContext.current
+    val colorScheme = when {
+        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        }
+        darkTheme -> darkColorScheme()
+        else -> lightColorScheme()
+    }
+
+    MaterialExpressiveTheme(
+        colorScheme = colorScheme,
+        motionScheme = MotionScheme.expressive()
+    ) {
+        CompositionLocalProvider(
+            LocalContentColor provides MaterialTheme.colorScheme.onSurface
+        ) {
+            content()
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun FloatingPickerUI(
     images: State<List<Bitmap>>,
@@ -91,38 +147,62 @@ fun FloatingPickerUI(
     onSaveClick: () -> Unit,
     onShareClick: () -> Unit,
     onClose: () -> Unit,
-    isVisible: Boolean = true
+    isVisible: Boolean = true,
+    isSaving: State<Boolean> = remember { mutableStateOf(false) },
+    onToggleSelectAll: (() -> Unit)? = null,
+    onClearSelection: (() -> Unit)? = null
 ) {
-    val context = LocalContext.current
-    val view = LocalView.current
-    val rootInsets = ViewCompat.getRootWindowInsets(view)
-    val sysInsets = rootInsets?.getInsets(WindowInsetsCompat.Type.systemBars()) ?: Insets.of(0,0,0,0)
-    val density = LocalDensity.current
-    val statusBarDp = with(density) { sysInsets.top.toDp() }
-    val navBarDp = with(density) { sysInsets.bottom.toDp() }
-    val scrim = Color.Black.copy(alpha = 0.36f)
+    AviumPickerExpressiveTheme {
+        FloatingPickerContent(
+            images = images,
+            selectedImages = selectedImages,
+            isLoading = isLoading,
+            isSaving = isSaving,
+            onImageClick = onImageClick,
+            onToggleSelectAll = onToggleSelectAll,
+            onClearSelection = onClearSelection,
+            onSaveClick = onSaveClick,
+            onShareClick = onShareClick,
+            onClose = onClose,
+            isVisible = isVisible
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun FloatingPickerContent(
+    images: State<List<Bitmap>>,
+    selectedImages: State<List<Bitmap>>,
+    isLoading: State<Boolean>,
+    isSaving: State<Boolean>,
+    onImageClick: (Bitmap) -> Unit,
+    onToggleSelectAll: (() -> Unit)?,
+    onClearSelection: (() -> Unit)?,
+    onSaveClick: () -> Unit,
+    onShareClick: () -> Unit,
+    onClose: () -> Unit,
+    isVisible: Boolean
+) {
     val interactionSource = remember { MutableInteractionSource() }
-    val corner = 32.dp
+    val haptic = LocalHapticFeedback.current
+    val fastEffects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    val defaultSpatialOffset = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+
+    val busy = isLoading.value || isSaving.value
+    val hasImages = images.value.isNotEmpty()
+    val hasSelection = selectedImages.value.isNotEmpty()
+    val allSelected = hasImages && selectedImages.value.size == images.value.size
 
     AnimatedVisibility(
         visible = isVisible,
-        enter = fadeIn(),
-        exit = fadeOut()
+        enter = fadeIn(fastEffects),
+        exit = fadeOut(fastEffects)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(statusBarDp)
-//                    .background(scrim)
-            )
+        Box(modifier = Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-//                    .background(scrim)
                     .clickable(
                         onClick = onClose,
                         indication = null,
@@ -132,64 +212,115 @@ fun FloatingPickerUI(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, bottom = navBarDp + 6.dp)
                     .align(Alignment.BottomCenter)
-                    .clickable(onClick = { }, indication = null, interactionSource = interactionSource)
+                    .navigationBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .clickable(
+                        onClick = {},
+                        indication = null,
+                        interactionSource = interactionSource
+                    )
             ) {
                 AnimatedVisibility(
                     visible = isVisible,
-                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+                    enter = slideInVertically(
+                        initialOffsetY = { it },
+                        animationSpec = defaultSpatialOffset
+                    ) + fadeIn(fastEffects),
+                    exit = slideOutVertically(
+                        targetOffsetY = { it },
+                        animationSpec = defaultSpatialOffset
+                    ) + fadeOut(fastEffects)
                 ) {
-                    Card(
+                    ElevatedCard(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(corner),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 20.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White)
+                        shape = RoundedCornerShape(28.dp),
+                        colors = CardDefaults.elevatedCardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ),
+                        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 12.dp)
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 16.dp)
+                                .padding(bottom = 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
+                            // Header Row
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                                    .padding(horizontal = 20.dp, vertical = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = context.getString(R.string.select_images),
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = Color(0xFF374151)
+                                    text = stringResource(R.string.select_images),
+                                    style = MaterialTheme.typography.headlineSmallEmphasized,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
-                                IconButton(
-                                    onClick = onClose,
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape),
-                                    colors = androidx.compose.material3.IconButtonDefaults.iconButtonColors(
-                                        containerColor = Color(0xFF374151).copy(alpha = 0.06f)
-                                    )
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(
-                                        Icons.Default.Close,
-                                        contentDescription = context.getString(R.string.close),
-                                        modifier = Modifier.size(20.dp),
-                                        tint = Color(0xFF374151)
-                                    )
+                                    if (!busy && hasImages && onToggleSelectAll != null) {
+                                        FilterChip(
+                                            selected = allSelected,
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onToggleSelectAll()
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = "${selectedImages.value.size}/${images.value.size}",
+                                                    style = MaterialTheme.typography.labelLarge
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = if (allSelected) {
+                                                        Icons.Rounded.DoneAll
+                                                    } else {
+                                                        Icons.Rounded.SelectAll
+                                                    },
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(FilterChipDefaults.IconSize)
+                                                )
+                                            }
+                                        )
+                                    }
+
+                                    FilledTonalIconButton(
+                                        onClick = onClose,
+                                        shapes = IconButtonDefaults.shapes(
+                                            shape = IconButtonDefaults.smallRoundShape,
+                                            pressedShape = IconButtonDefaults.smallPressedShape
+                                        ),
+                                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                            contentColor = MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = stringResource(R.string.close),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
                             }
 
+                            // Captured Images Gallery / Loading / Empty State
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(180.dp)
+                                    .height(176.dp)
                                     .padding(horizontal = 16.dp),
                                 shape = RoundedCornerShape(20.dp),
-                                color = Color(0xFFF7F8F9),
-                                tonalElevation = 2.dp
+                                color = MaterialTheme.colorScheme.surfaceBright
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -198,45 +329,49 @@ fun FloatingPickerUI(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     when {
-                                        isLoading.value -> {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(48.dp),
-                                                strokeWidth = 4.dp,
-                                                color = Color(0xFF6B7280)
-                                            )
+                                        busy -> {
+                                            ContainedLoadingIndicator()
                                         }
-                                        images.value.isEmpty() -> {
+                                        !hasImages -> {
+                                            val emptyBadgeShape = MaterialShapes.Cookie9Sided.toShape()
                                             Column(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center
+                                                verticalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Close,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(48.dp),
-                                                    tint = Color(0xFF9CA3AF)
-                                                )
-                                                Spacer(modifier = Modifier.height(8.dp))
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(56.dp)
+                                                        .clip(emptyBadgeShape)
+                                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.ImageNotSupported,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(28.dp),
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
                                                 Text(
-                                                    text = context.getString(R.string.no_images_found),
-                                                    color = Color(0xFF6B7280),
+                                                    text = stringResource(R.string.no_images_found),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     style = MaterialTheme.typography.bodyLarge
                                                 )
                                             }
                                         }
                                         else -> {
                                             LazyRow(
-                                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                                                 modifier = Modifier.fillMaxHeight(),
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 items(images.value) { bitmap ->
                                                     ImageItem(
                                                         bitmap = bitmap,
                                                         isSelected = selectedImages.value.contains(bitmap),
-                                                        onClick = { onImageClick(bitmap) },
-                                                        context = context
+                                                        onClick = { onImageClick(bitmap) }
                                                     )
                                                 }
                                             }
@@ -247,74 +382,91 @@ fun FloatingPickerUI(
 
                             Spacer(modifier = Modifier.height(16.dp))
 
-                            val haptic = LocalHapticFeedback.current
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp),
-                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)
+                            // Official MD3E HorizontalFloatingToolbar for primary actions
+                            HorizontalFloatingToolbar(
+                                expanded = true,
+                                colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
+                                    toolbarContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp)
                             ) {
-                                Button(
-                                    onClick = {
-                                        onSaveClick()
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    },
-                                    enabled = selectedImages.value.isNotEmpty(),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(56.dp),
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color.White,
-                                        contentColor = Color(0xFF111827),
-                                        disabledContainerColor = Color(0xFFF1F5F9),
-                                        disabledContentColor = Color(0xFF9CA3AF)
-                                    ),
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        Icons.Default.Save,
-                                        contentDescription = context.getString(R.string.save),
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = context.getString(R.string.save_with_count, selectedImages.value.size),
-                                        style = MaterialTheme.typography.bodyLarge
-                                    )
-                                }
+                                    if (onClearSelection != null && hasSelection) {
+                                        FilledTonalIconButton(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onClearSelection()
+                                            },
+                                            enabled = !busy,
+                                            shapes = IconButtonDefaults.shapes(
+                                                shape = IconButtonDefaults.smallRoundShape,
+                                                pressedShape = IconButtonDefaults.smallPressedShape
+                                            ),
+                                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                                contentColor = MaterialTheme.colorScheme.onSurface
+                                            ),
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Deselect,
+                                                contentDescription = stringResource(R.string.close),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
 
-                                Button(
-                                    onClick = {
-                                        onShareClick()
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    },
-                                    enabled = selectedImages.value.isNotEmpty(),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(56.dp),
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color(0xFFeef2f7),
-                                        contentColor = Color(0xFF0f172a),
-                                        disabledContainerColor = Color(0xFFF1F5F9),
-                                        disabledContentColor = Color(0xFF9CA3AF)
-                                    ),
-                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 2.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Share,
-                                        contentDescription = context.getString(R.string.share),
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = context.getString(R.string.share),
-                                        style = MaterialTheme.typography.bodyLarge
-                                    )
+                                    Button(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onSaveClick()
+                                        },
+                                        enabled = hasSelection && !busy,
+                                        shapes = ButtonDefaults.shapes(),
+                                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Save,
+                                            contentDescription = stringResource(R.string.save),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = stringResource(R.string.save_with_count, selectedImages.value.size),
+                                            style = MaterialTheme.typography.labelLargeEmphasized
+                                        )
+                                    }
+
+                                    FilledTonalButton(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onShareClick()
+                                        },
+                                        enabled = hasSelection && !busy,
+                                        shapes = ButtonDefaults.shapes(),
+                                        colors = ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Share,
+                                            contentDescription = stringResource(R.string.share),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = stringResource(R.string.share),
+                                            style = MaterialTheme.typography.labelLargeEmphasized
+                                        )
+                                    }
                                 }
                             }
-
-                            Spacer(modifier = Modifier.height(14.dp))
                         }
                     }
                 }
@@ -323,60 +475,91 @@ fun FloatingPickerUI(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ImageItem(
     bitmap: Bitmap,
     isSelected: Boolean,
-    onClick: () -> Unit,
-    context: Context
+    onClick: () -> Unit
 ) {
-    val corner = 16.dp
     val haptic = LocalHapticFeedback.current
+    val fastSpatialFloat = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    val fastEffectsFloat = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
-    Box(
+    val scale by animateFloatAsState(
+        targetValue = if (isSelected) 0.95f else 1f,
+        animationSpec = fastSpatialFloat,
+        label = "pickerImageScale"
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = if (isSelected) 3.dp else 1.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "pickerImageBorderWidth"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "pickerImageBorderColor"
+    )
+
+    Card(
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(borderWidth, borderColor),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest
+        ),
         modifier = Modifier
-            .size(width = 140.dp, height = 120.dp)
-            .clip(RoundedCornerShape(corner))
-            .clickable {
-                onClick()
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            .size(width = 140.dp, height = 136.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
             }
     ) {
-        Image(
-            bitmap = bitmap.asImageBitmap(),
-            contentDescription = null,
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(corner)),
-            contentScale = ContentScale.Crop
-        )
-
-        AnimatedVisibility(
-            visible = isSelected,
-            enter = fadeIn() + scaleIn(initialScale = 0.9f),
-            exit = fadeOut() + scaleOut(targetScale = 0.9f)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF111827).copy(alpha = 0.18f))
+        Box(modifier = Modifier.fillMaxSize()) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
             )
 
-            Box(
-                modifier = Modifier
-                    .padding(8.dp)
-                    .align(Alignment.TopEnd)
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF111827)),
-                contentAlignment = Alignment.Center
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isSelected,
+                enter = fadeIn(fastEffectsFloat) + scaleIn(initialScale = 0.85f, animationSpec = fastSpatialFloat),
+                exit = fadeOut(fastEffectsFloat) + scaleOut(targetScale = 0.85f, animationSpec = fastSpatialFloat),
+                modifier = Modifier.fillMaxSize()
             ) {
-                Icon(
-                    Icons.Default.Check,
-                    contentDescription = context.getString(R.string.selected),
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier
+                            .padding(8.dp)
+                            .align(Alignment.TopEnd)
+                            .size(28.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = stringResource(R.string.selected),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }

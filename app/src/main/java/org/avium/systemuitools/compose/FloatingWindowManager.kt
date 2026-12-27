@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 The AviumUI Project
+ * Copyright (C) 2025-2026 The AviumUI Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,8 +17,10 @@
 package org.avium.systemuitools.compose
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.net.Uri
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -27,21 +29,29 @@ import android.widget.FrameLayout
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.lifecycle.*
+import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.avium.systemuitools.ImageSaver
-import android.content.Intent
-import android.net.Uri
-import android.os.Environment
-import androidx.core.content.FileProvider
 import org.avium.systemuitools.R
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
-import java.util.*
+import java.util.Date
+import java.util.Locale
 
 class FloatingWindowManager(
     private val context: Context,
@@ -53,6 +63,7 @@ class FloatingWindowManager(
     private val _images = mutableStateOf<List<Bitmap>>(emptyList())
     private val _selectedImages = mutableStateOf<List<Bitmap>>(emptyList())
     private val _isLoading = mutableStateOf(true)
+    private val _isSaving = mutableStateOf(false)
 
     private inner class FloatingWindowLifeCycleOwner : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
         private val lifecycleRegistry: LifecycleRegistry = LifecycleRegistry(this)
@@ -116,7 +127,7 @@ class FloatingWindowManager(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = 50
+            y = 0
         }
 
         try {
@@ -131,24 +142,69 @@ class FloatingWindowManager(
                     images = _images,
                     selectedImages = _selectedImages,
                     isLoading = _isLoading,
+                    isSaving = _isSaving,
                     onImageClick = { bitmap ->
+                        if (_isSaving.value) return@FloatingPickerUI
                         _selectedImages.value = if (_selectedImages.value.contains(bitmap)) {
                             _selectedImages.value.filterNot { it === bitmap }
                         } else {
                             _selectedImages.value + bitmap
                         }
                     },
+                    onToggleSelectAll = {
+                        if (_isSaving.value) return@FloatingPickerUI
+                        val all = _images.value
+                        _selectedImages.value = if (_selectedImages.value.size == all.size && all.isNotEmpty()) {
+                            emptyList()
+                        } else {
+                            all
+                        }
+                    },
+                    onClearSelection = {
+                        if (!_isSaving.value) {
+                            _selectedImages.value = emptyList()
+                        }
+                    },
                     onSaveClick = {
-                        ImageSaver.saveBitmaps(context, _selectedImages.value)
-                        onSaveCompleted()
-                        remove()
+                        if (_isSaving.value || _selectedImages.value.isEmpty()) return@FloatingPickerUI
+                        val toSave = _selectedImages.value.toList()
+                        _isSaving.value = true
+                        lifeCycleOwner.lifecycleScope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    ImageSaver.saveBitmaps(context, toSave)
+                                }
+                            } catch (e: Exception) {
+                                Log.e("FloatingWindowManager", "Error saving images", e)
+                            } finally {
+                                _isSaving.value = false
+                                onSaveCompleted()
+                                remove()
+                            }
+                        }
                     },
                     onClose = {
                         onSaveCompleted()
                         remove()
                     },
                     onShareClick = {
-                        shareImages(_selectedImages.value)
+                        if (_isSaving.value || _selectedImages.value.isEmpty()) return@FloatingPickerUI
+                        val toShare = _selectedImages.value.toList()
+                        _isSaving.value = true
+                        lifeCycleOwner.lifecycleScope.launch {
+                            try {
+                                val uris = withContext(Dispatchers.IO) {
+                                    prepareShareUris(toShare)
+                                }
+                                if (uris.isNotEmpty()) {
+                                    launchShareChooser(uris)
+                                }
+                            } catch (e: Exception) {
+                                Log.e("FloatingWindowManager", "Error sharing images", e)
+                            } finally {
+                                _isSaving.value = false
+                            }
+                        }
                     }
                 )
             }
@@ -185,45 +241,46 @@ class FloatingWindowManager(
         _isLoading.value = false
     }
 
-    private fun shareImages(images: List<Bitmap>) {
+    private fun prepareShareUris(images: List<Bitmap>): ArrayList<Uri> {
+        val imageUris = ArrayList<Uri>()
         if (images.isEmpty()) {
             Log.d("FloatingWindowManager", "No images selected for sharing")
-            return
+            return imageUris
         }
-        
-        try {
-            val imageUris = ArrayList<Uri>()
 
-            for (bitmap in images) {
-                val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-                val imageFileName = "JPEG_$timeStamp.jpg"
-                val cacheDir = context.externalCacheDir ?: context.cacheDir
-                val imageFile = File(cacheDir, imageFileName)
+        val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        val cacheDir = context.externalCacheDir ?: context.cacheDir
 
-                FileOutputStream(imageFile).use { outputStream ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 100, outputStream)
-                }
+        images.forEachIndexed { index, bitmap ->
+            val imageFileName = "JPEG_${timeStamp}_$index.jpg"
+            val imageFile = File(cacheDir, imageFileName)
 
-                val contentUri = FileProvider.getUriForFile(
-                    context,
-                    "org.avium.systemuitools.fileprovider",
-                    imageFile
-                )
-                imageUris.add(contentUri)
+            FileOutputStream(imageFile).use { outputStream ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 100, outputStream)
             }
 
-            val shareIntent = Intent(Intent.ACTION_SEND_MULTIPLE)
-            shareIntent.type = "image/*"
-            shareIntent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, imageUris)
-            shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-
-            val chooserIntent = Intent.createChooser(shareIntent, context.getString(R.string.share))
-            chooserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            chooserIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            
-            context.startActivity(chooserIntent)
-        } catch (e: Exception) {
-            Log.e("FloatingWindowManager", "Error sharing images", e)
+            val contentUri = FileProvider.getUriForFile(
+                context,
+                "org.avium.systemuitools.fileprovider",
+                imageFile
+            )
+            imageUris.add(contentUri)
         }
+        return imageUris
+    }
+
+    private fun launchShareChooser(imageUris: ArrayList<Uri>) {
+        val shareIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "image/*"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, imageUris)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+
+        val chooserIntent = Intent.createChooser(shareIntent, context.getString(R.string.share)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+
+        context.startActivity(chooserIntent)
     }
 }
