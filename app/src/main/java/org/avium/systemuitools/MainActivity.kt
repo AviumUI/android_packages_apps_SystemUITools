@@ -40,7 +40,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startAviumPickerService() {
-        startService(Intent(this, AviumPickerService::class.java))
+        runCatching {
+            startForegroundService(Intent(this, AviumPickerService::class.java))
+        }
         finish()
     }
 
