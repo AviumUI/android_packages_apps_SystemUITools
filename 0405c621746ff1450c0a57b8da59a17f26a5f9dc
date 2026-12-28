@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "2c6098df_4310d010",
+        "filename": "app/src/main/java/org/avium/systemuitools/compose/FloatingWindowManager.kt",
+        "patchSetId": 2
+      },
+      "lineNbr": 61,
+      "author": {
+        "id": 1000000
+      },
+      "writtenOn": "2026-12-28T16:32:20Z",
+      "side": 1,
+      "message": "必现崩溃：FloatingWindowManager 由 AviumPickerService.onCreate() 传入 Service 实例 (`this`) 构造，Service 属于非 Display 关联 Context，直接调用两参数 `context.createWindowContext(TYPE_APPLICATION_OVERLAY, null)` 会在运行时抛出 `UnsupportedOperationException`。请先通过 `DisplayManager.getDisplay(Display.DEFAULT_DISPLAY)` 获取 `Display`，改用三参数重载 `context.createWindowContext(display, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)`（或 `context.createDisplayContext(display).createWindowContext(...)`）。",
+      "revId": "0405c621746ff1450c0a57b8da59a17f26a5f9dc",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    }
+  ]
+}
