@@ -28,7 +28,6 @@ android_app {
         "androidx.compose.material_material-icons-extended",
         "androidx.compose.material3_material3",
         "androidx.compose.ui_ui",
-        "androidx.compose.ui_ui-tooling",
         "androidx.compose.ui_ui-util",
         "kotlin-stdlib",
         "kotlinx-coroutines-android",
