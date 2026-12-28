@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 The AviumUI Project
+ * Copyright (C) 2025-2026 The AviumUI Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -16,99 +16,143 @@
 
 package org.avium.systemuitools
 
-import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.os.Handler
-import android.os.IBinder
 import android.os.Looper
 import android.util.Log
+import android.view.WindowManagerGlobal
 import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.avium.systemuitools.compose.FloatingWindowManager
 import kotlin.random.Random
 
 class AviumPickerService : LifecycleService() {
 
-    private val TAG = "AviumPickerDebug"
     private lateinit var floatingManager: FloatingWindowManager
-
     private val handler = Handler(Looper.getMainLooper())
-    private var pollRunnable: Runnable? = null
-    private var pollAttempts = 0
+    private var captureJob: Job? = null
+    private var foregroundStarted = false
 
     override fun onCreate() {
         super.onCreate()
         floatingManager = FloatingWindowManager(this) { stopSelf() }
-        floatingManager.show()
-        handler.postDelayed(::startCaptureProcess, 300)
+        ensureForeground()
     }
 
-    @SuppressLint("PrivateApi")
-    private fun startCaptureProcess() {
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        ensureForeground()
+        if (!foregroundStarted) {
+            return START_NOT_STICKY
+        }
+        if (floatingManager.isShown) {
+            floatingManager.resetForNewCapture()
+        } else {
+            floatingManager.show()
+        }
+        startCaptureAsync()
+        return START_NOT_STICKY
+    }
+
+    private fun ensureForeground() {
+        if (foregroundStarted) return
+        val nm = getSystemService(NotificationManager::class.java)
+        if (nm != null && nm.getNotificationChannel(NOTIFICATION_CHANNEL_ID) == null) {
+            val channel = NotificationChannel(
+                NOTIFICATION_CHANNEL_ID,
+                getString(R.string.app_name),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                setShowBadge(false)
+            }
+            nm.createNotificationChannel(channel)
+        }
+        val notification = Notification.Builder(this, NOTIFICATION_CHANNEL_ID)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(getString(R.string.select_images))
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setOngoing(true)
+            .build()
         try {
-            Log.d(TAG, "[LOG 1] Starting capture process...")
-
-            val serviceManagerClass = Class.forName("android.os.ServiceManager")
-            val getServiceMethod = serviceManagerClass.getMethod("getService", String::class.java)
-            val windowManagerBinder = getServiceMethod.invoke(null, "window") as IBinder
-            val iWindowManagerStubClass = Class.forName("android.view.IWindowManager\$Stub")
-            val asInterfaceMethod = iWindowManagerStubClass.getMethod("asInterface", IBinder::class.java)
-            val windowManagerService = asInterfaceMethod.invoke(null, windowManagerBinder)
-
-            val requestId = Random.nextInt(1, Int.MAX_VALUE)
-            Log.d(TAG, "[LOG 2] Generated Request ID: $requestId")
-
-            val iWindowManagerClass = Class.forName("android.view.IWindowManager")
-            val captureMethod = iWindowManagerClass.getMethod("captureFocusedWindowDrawables", Int::class.javaPrimitiveType)
-            Log.d(TAG, "[LOG 3] Invoking captureFocusedWindowDrawables...")
-            captureMethod.invoke(windowManagerService, requestId)
-            startPollingForResult(windowManagerService, requestId)
-
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+            foregroundStarted = true
         } catch (e: Exception) {
-            Log.e(TAG, "[LOG E] CRITICAL FAILURE during capture process", e)
-            floatingManager.updateImages(emptyList())
+            Log.e(TAG, "Failed to enter foreground state", e)
+            stopSelf()
         }
     }
 
-    private fun startPollingForResult(wms: Any, requestId: Int) {
-        pollAttempts = 0
-        pollRunnable = Runnable {
-            try {
-                pollAttempts++
-                Log.d(TAG, "[LOG 4] Polling... Attempt #$pollAttempts")
-
-                val iWindowManagerClass = Class.forName("android.view.IWindowManager")
-                val checkMethod = iWindowManagerClass.getMethod("checkCaptureResult", Int::class.javaPrimitiveType)
-
-                @Suppress("UNCHECKED_CAST")
-                val result = checkMethod.invoke(wms, requestId) as? List<Bitmap>
-
-                if (result != null) {
-                    Log.d(TAG, "[LOG 5] >>> SUCCESS! Got result with ${result.size} images. <<<")
-                    floatingManager.updateImages(result)
-                    stopPolling()
-                } else if (pollAttempts > 20) {
-                    Log.w(TAG, "[LOG W] Polling timed out after 5 seconds.")
-                    floatingManager.updateImages(emptyList())
-                    stopPolling()
-                } else {
-                    handler.postDelayed(pollRunnable!!, 250)
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "[LOG E] CRITICAL FAILURE during polling", e)
-                stopPolling()
+    private fun startCaptureAsync() {
+        captureJob?.cancel()
+        handler.removeCallbacksAndMessages(null)
+        captureJob = lifecycleScope.launch {
+            delay(CAPTURE_START_DELAY_MS)
+            val result = withContext(Dispatchers.IO) {
+                runCaptureAndPoll()
+            }
+            if (isActive) {
+                floatingManager.updateImages(result)
             }
         }
-        handler.post(pollRunnable!!)
     }
 
-    private fun stopPolling() {
-        pollRunnable?.let { handler.removeCallbacks(it) }
-        pollRunnable = null
+    private suspend fun runCaptureAndPoll(): List<Bitmap> {
+        return try {
+            val wms = WindowManagerGlobal.getWindowManagerService() ?: return emptyList()
+            val requestId = Random.nextInt(1, Int.MAX_VALUE)
+            wms.captureFocusedWindowDrawables(requestId)
+
+            repeat(MAX_POLL_ATTEMPTS) {
+                val result = wms.checkCaptureResult(requestId)
+                if (result != null) {
+                    return result
+                }
+                delay(POLL_INTERVAL_MS)
+            }
+            Log.w(TAG, "Capture polling timed out after ${MAX_POLL_ATTEMPTS * POLL_INTERVAL_MS}ms")
+            emptyList()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Failure during capture process", e)
+            emptyList()
+        }
     }
 
     override fun onDestroy() {
-        super.onDestroy()
-        stopPolling()
+        captureJob?.cancel()
+        captureJob = null
+        handler.removeCallbacksAndMessages(null)
         floatingManager.remove()
+        if (foregroundStarted) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            foregroundStarted = false
+        }
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "AviumPickerService"
+        private const val NOTIFICATION_CHANNEL_ID = "avium_picker_overlay"
+        private const val NOTIFICATION_ID = 1001
+        private const val CAPTURE_START_DELAY_MS = 250L
+        private const val POLL_INTERVAL_MS = 150L
+        private const val MAX_POLL_ATTEMPTS = 25
     }
 }

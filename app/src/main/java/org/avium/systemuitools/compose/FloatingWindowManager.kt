@@ -17,12 +17,15 @@
 package org.avium.systemuitools.compose
 
 import android.content.Context
+import android.hardware.display.DisplayManager
+import android.view.Display
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.net.Uri
 import android.util.Log
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -57,6 +60,19 @@ class FloatingWindowManager(
     private val context: Context,
     private val onSaveCompleted: () -> Unit
 ) {
+    private val windowContext: Context = run {
+        val display = context.getSystemService(DisplayManager::class.java)
+            ?.getDisplay(Display.DEFAULT_DISPLAY)
+        if (display != null) {
+            context.createWindowContext(
+                display,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                null
+            )
+        } else {
+            context
+        }
+    }
     private var windowManager: WindowManager? = null
     private var floatingPickerView: View? = null
 
@@ -65,10 +81,14 @@ class FloatingWindowManager(
     private val _isLoading = mutableStateOf(true)
     private val _isSaving = mutableStateOf(false)
 
+    val isShown: Boolean
+        get() = floatingPickerView != null
+
     private inner class FloatingWindowLifeCycleOwner : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
         private val lifecycleRegistry: LifecycleRegistry = LifecycleRegistry(this)
         private val viewModelStoreInstance: ViewModelStore = ViewModelStore()
         private val savedStateRegistryController: SavedStateRegistryController = SavedStateRegistryController.create(this)
+        private var currentState: Lifecycle.State = Lifecycle.State.INITIALIZED
 
         init {
             savedStateRegistryController.performRestore(null)
@@ -83,31 +103,72 @@ class FloatingWindowManager(
         override val savedStateRegistry: SavedStateRegistry
             get() = savedStateRegistryController.savedStateRegistry
 
-        fun handleLifecycleEvent(event: Lifecycle.Event) {
-            lifecycleRegistry.handleLifecycleEvent(event)
+        fun moveToResumed() {
+            if (currentState == Lifecycle.State.INITIALIZED) {
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+                currentState = Lifecycle.State.RESUMED
+            }
+        }
+
+        fun destroy() {
+            if (currentState == Lifecycle.State.RESUMED) {
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+                currentState = Lifecycle.State.DESTROYED
+            } else if (currentState != Lifecycle.State.INITIALIZED && currentState != Lifecycle.State.DESTROYED) {
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+                currentState = Lifecycle.State.DESTROYED
+            }
+            viewModelStoreInstance.clear()
         }
     }
 
     private var floatingWindowLifeCycleOwner: FloatingWindowLifeCycleOwner? = null
 
     init {
-        windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager?
+        windowManager = windowContext.getSystemService(WindowManager::class.java)
+    }
+
+    fun resetForNewCapture() {
+        _selectedImages.value = emptyList()
+        _images.value = emptyList()
+        _isLoading.value = true
     }
 
     fun show() {
-        val wm = windowManager ?: return
+        val wm = windowManager
+        if (wm == null) {
+            Log.e(TAG, "WindowManager is null, cannot show floating window.")
+            onSaveCompleted()
+            return
+        }
 
         if (floatingPickerView != null) {
-            Log.w("FloatingWindowManager", "Floating window is already shown.")
+            Log.w(TAG, "Floating window is already shown.")
             return
         }
 
         val lifeCycleOwner = FloatingWindowLifeCycleOwner()
         floatingWindowLifeCycleOwner = lifeCycleOwner
 
-        val container = FrameLayout(context)
+        val container = object : FrameLayout(windowContext) {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                    if (!_isSaving.value) {
+                        dismiss()
+                    }
+                    return true
+                }
+                return super.dispatchKeyEvent(event)
+            }
+        }.apply {
+            isFocusableInTouchMode = true
+        }
 
-        val composeView = ComposeView(context).apply {
+        val composeView = ComposeView(windowContext).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         }
 
@@ -119,11 +180,9 @@ class FloatingWindowManager(
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
@@ -133,9 +192,9 @@ class FloatingWindowManager(
         try {
             wm.addView(container, params)
             floatingPickerView = container
+            container.requestFocus()
 
-            lifeCycleOwner.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-            lifeCycleOwner.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            lifeCycleOwner.moveToResumed()
 
             composeView.setContent {
                 FloatingPickerUI(
@@ -175,43 +234,52 @@ class FloatingWindowManager(
                                     ImageSaver.saveBitmaps(context, toSave)
                                 }
                             } catch (e: Exception) {
-                                Log.e("FloatingWindowManager", "Error saving images", e)
+                                Log.e(TAG, "Error saving images", e)
                             } finally {
                                 _isSaving.value = false
-                                onSaveCompleted()
-                                remove()
+                                dismiss()
                             }
                         }
                     },
                     onClose = {
-                        onSaveCompleted()
-                        remove()
+                        dismiss()
                     },
                     onShareClick = {
                         if (_isSaving.value || _selectedImages.value.isEmpty()) return@FloatingPickerUI
                         val toShare = _selectedImages.value.toList()
                         _isSaving.value = true
                         lifeCycleOwner.lifecycleScope.launch {
+                            var shared = false
                             try {
                                 val uris = withContext(Dispatchers.IO) {
                                     prepareShareUris(toShare)
                                 }
                                 if (uris.isNotEmpty()) {
                                     launchShareChooser(uris)
+                                    shared = true
                                 }
                             } catch (e: Exception) {
-                                Log.e("FloatingWindowManager", "Error sharing images", e)
+                                Log.e(TAG, "Error sharing images", e)
                             } finally {
                                 _isSaving.value = false
+                                if (shared) {
+                                    dismiss()
+                                }
                             }
                         }
                     }
                 )
             }
         } catch (e: Exception) {
-            Log.e("FloatingWindowManager", "Failed to add floating window", e)
-            floatingWindowLifeCycleOwner = null
+            Log.e(TAG, "Failed to add floating window", e)
+            remove()
+            onSaveCompleted()
         }
+    }
+
+    private fun dismiss() {
+        remove()
+        onSaveCompleted()
     }
 
     fun remove() {
@@ -219,37 +287,57 @@ class FloatingWindowManager(
         val view = floatingPickerView
         val lifeCycleOwner = floatingWindowLifeCycleOwner
 
+        floatingPickerView = null
+        floatingWindowLifeCycleOwner = null
+
+        try {
+            lifeCycleOwner?.destroy()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error tearing down floating window lifecycle", e)
+        }
+
         if (wm != null && view != null && view.isAttachedToWindow) {
             try {
-                lifeCycleOwner?.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-                lifeCycleOwner?.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
                 wm.removeView(view)
-                floatingPickerView = null
-                floatingWindowLifeCycleOwner = null
             } catch (e: Exception) {
-                Log.e("FloatingWindowManager", "Error removing floating window", e)
+                Log.e(TAG, "Error removing floating window", e)
             }
-        } else if (view == null || !view.isAttachedToWindow) {
-            Log.d("FloatingWindowManager", "Floating window view is null or not attached.")
-        } else {
-            Log.e("FloatingWindowManager", "WindowManager is null, cannot remove floating window.")
         }
+
+        _selectedImages.value = emptyList()
+        _images.value = emptyList()
+        _isLoading.value = false
+        _isSaving.value = false
     }
 
     fun updateImages(bitmaps: List<Bitmap>) {
+        _selectedImages.value = emptyList()
         _images.value = bitmaps
         _isLoading.value = false
+    }
+
+    private fun pruneShareCache(cacheDir: File) {
+        val cutoffMs = System.currentTimeMillis() - SHARE_CACHE_TTL_MS
+        val existing = cacheDir.listFiles { file ->
+            file.isFile && file.name.startsWith("JPEG_") && file.name.endsWith(".jpg")
+        } ?: return
+        existing.forEach { file ->
+            if (file.lastModified() < cutoffMs) {
+                runCatching { file.delete() }
+            }
+        }
     }
 
     private fun prepareShareUris(images: List<Bitmap>): ArrayList<Uri> {
         val imageUris = ArrayList<Uri>()
         if (images.isEmpty()) {
-            Log.d("FloatingWindowManager", "No images selected for sharing")
+            Log.d(TAG, "No images selected for sharing")
             return imageUris
         }
 
-        val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val cacheDir = context.externalCacheDir ?: context.cacheDir
+        pruneShareCache(cacheDir)
 
         images.forEachIndexed { index, bitmap ->
             val imageFileName = "JPEG_${timeStamp}_$index.jpg"
@@ -282,5 +370,10 @@ class FloatingWindowManager(
         }
 
         context.startActivity(chooserIntent)
+    }
+
+    companion object {
+        private const val TAG = "FloatingWindowManager"
+        private const val SHARE_CACHE_TTL_MS = 10 * 60 * 1000L
     }
 }

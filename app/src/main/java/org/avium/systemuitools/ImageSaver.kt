@@ -47,6 +47,7 @@ object ImageSaver {
                     values.put(MediaStore.Images.Media.IS_PENDING, 0)
                     resolver.update(it, values, null, null)
                 } catch (e: Exception) {
+                    runCatching { resolver.delete(it, null, null) }
                     e.printStackTrace()
                 }
             }
