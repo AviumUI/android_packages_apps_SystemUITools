@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "3f0275fa_5dda4961",
+        "filename": "app/src/main/java/org/avium/systemuitools/compose/FloatingWindowManager.kt",
+        "patchSetId": 1
+      },
+      "lineNbr": 61,
+      "author": {
+        "id": 1000000
+      },
+      "writtenOn": "2026-12-28T16:32:17Z",
+      "side": 1,
+      "message": "必现崩溃（UnsupportedOperationException）：AviumPickerService.onCreate() 传入的是未关联 Display 的 Service Context，直接调用双参数 context.createWindowContext(TYPE_APPLICATION_OVERLAY, null) 会在 ContextImpl.createWindowContext() 因 getDisplayNoVerify() \u003d\u003d null 抛出 UnsupportedOperationException。请改用 DisplayManager 获取 Display.DEFAULT_DISPLAY，调用三参数 context.createWindowContext(display, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)（或先 createDisplayContext(display)）并做好异常兜底。",
+      "revId": "0b19c3ca7d9e04efe6cdd5044c8360ec13f90eb3",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    }
+  ]
+}
